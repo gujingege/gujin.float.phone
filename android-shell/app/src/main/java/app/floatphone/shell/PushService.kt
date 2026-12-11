@@ -101,12 +101,14 @@ class PushService : Service() {
 
     /** 借 WebView 的登录 Cookie 调站点接口获取连接参数。 */
     private fun fetchConfig(): PushConfig? = runCatching {
-        val cookie = CookieManager.getInstance().getCookie(MainActivity.SITE_URL) ?: return null
+        // 自部署模式下站点不需要登录，WebView 里可能一个 cookie 都没有，
+        // 这时仍应继续请求（只是不带 Cookie 头），不能直接判定为未登录。
+        val cookie = CookieManager.getInstance().getCookie(MainActivity.SITE_URL).orEmpty()
 
         fun getJson(path: String): JSONObject? {
             val request = Request.Builder()
                 .url("${MainActivity.SITE_URL}$path")
-                .header("Cookie", cookie)
+                .apply { if (cookie.isNotEmpty()) header("Cookie", cookie) }
                 .header("Accept", "application/json")
                 .build()
             client.newCall(request).execute().use { response ->
@@ -145,7 +147,7 @@ class PushService : Service() {
                 .toRequestBody("application/json".toMediaType())
             val request = Request.Builder()
                 .url("${MainActivity.SITE_URL}/api/push/subscribe")
-                .header("Cookie", cookie)
+                .apply { if (cookie.isNotEmpty()) header("Cookie", cookie) }
                 .post(body)
                 .build()
             client.newCall(request).execute().use { response ->
