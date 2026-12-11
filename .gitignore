@@ -28,3 +28,12 @@ tools/weixin-local-assistant/config.txt
 *.ts.net.crt
 *.ts.net.key
 /public/models/world-builder/
+
+# Android 壳构建产物与签名材料：绝不提交
+android-shell/build/
+android-shell/app/build/
+android-shell/.gradle/
+*.jks
+*.keystore
+*.p12
+/.signing/

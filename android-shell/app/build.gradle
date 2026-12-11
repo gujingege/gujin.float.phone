@@ -3,10 +3,40 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
-// 签名：CI 里通过环境变量注入 keystore（见 android-shell/README.md）；
-// 没有配置时 release 构建产出未签名 APK，debug 构建始终可直接安装测试。
-def ksFile = System.getenv("SHELL_KEYSTORE_FILE")
-def siteUrl = (System.getenv("SHELL_SITE_URL") ?: "https://example.invalid").replaceAll('/+$', '')
+// 签名：CI 通过环境变量注入 keystore（见 android-shell/README.md）。
+// SHELL_KEYSTORE_BASE64 会在构建目录里解码成临时密钥库；也兼容本地直接提供 SHELL_KEYSTORE_FILE。
+// 四个签名变量（BASE64 或 FILE / PASSWORD / ALIAS / KEY_PASSWORD）须同时提供，
+// 缺任一项即视为未配置签名，release 产出未签名 APK；debug 构建始终可直接安装测试。
+// 密钥内容与密码绝不写入源码、仓库或构建日志。
+def ksBase64 = System.getenv("SHELL_KEYSTORE_BASE64")
+def ksPathIn = System.getenv("SHELL_KEYSTORE_FILE")
+def storePwd = System.getenv("SHELL_KEYSTORE_PASSWORD")
+def keyAliasIn = System.getenv("SHELL_KEY_ALIAS")
+def keyPwd = System.getenv("SHELL_KEY_PASSWORD")
+
+def signingRequested = [ksBase64, ksPathIn, storePwd, keyAliasIn, keyPwd].any { it != null && !it.trim().isEmpty() }
+def hasKeystore = (ksBase64?.trim() ?: '') != '' || (ksPathIn?.trim() ?: '') != ''
+def hasCredentials = (storePwd?.trim() ?: '') != '' && (keyAliasIn?.trim() ?: '') != '' && (keyPwd?.trim() ?: '') != ''
+def signingReady = hasKeystore && hasCredentials
+
+if (signingRequested && !signingReady) {
+    throw new GradleException("Release 签名配置不完整：请同时设置 SHELL_KEYSTORE_BASE64（或 SHELL_KEYSTORE_FILE）、SHELL_KEYSTORE_PASSWORD、SHELL_KEY_ALIAS、SHELL_KEY_PASSWORD。")
+}
+
+def releaseKeystore = null
+if (signingReady) {
+    if (ksPathIn?.trim()) {
+        releaseKeystore = file(ksPathIn.trim())
+    } else {
+        // 只落到 build/ 目录（已被 .gitignore 忽略），不会被提交
+        def keystoreDir = new File(rootProject.projectDir, "build/keystore")
+        keystoreDir.mkdirs()
+        releaseKeystore = new File(keystoreDir, "release.jks")
+        releaseKeystore.bytes = ksBase64.replaceAll("\\s", "").decodeBase64()
+    }
+}
+def siteUrl = (System.getenv("SHELL_SITE_URL") ?: "https://example.invalid").trim().replaceAll('/+$', '')
+if (!(siteUrl ==~ /^https?:\/\/.+/)) siteUrl = "https://" + siteUrl
 
 android {
     namespace 'app.floatphone.shell'
@@ -23,13 +53,13 @@ android {
 
     buildFeatures { buildConfig true }
 
-    if (ksFile) {
+    if (releaseKeystore != null) {
         signingConfigs {
             release {
-                storeFile file(ksFile)
-                storePassword System.getenv("SHELL_KEYSTORE_PASSWORD")
-                keyAlias System.getenv("SHELL_KEY_ALIAS")
-                keyPassword System.getenv("SHELL_KEY_PASSWORD")
+                storeFile releaseKeystore
+                storePassword storePwd?.trim()
+                keyAlias keyAliasIn?.trim()
+                keyPassword keyPwd?.trim()
             }
         }
     }
@@ -37,7 +67,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            if (ksFile) signingConfig signingConfigs.release
+            if (releaseKeystore != null) signingConfig signingConfigs.release
         }
     }
     compileOptions {

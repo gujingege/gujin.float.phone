@@ -34,10 +34,14 @@ import androidx.core.view.WindowCompat
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        val SITE_URL: String = BuildConfig.SITE_URL
+        val SITE_URL: String = BuildConfig.SITE_URL.trim()
         const val VERSION = "1.0.0"
         /** 来电接听等场景的站内深链（必须以 SITE_URL 开头，否则忽略） */
         const val EXTRA_OPEN_URL = "open_url"
+
+        /** 归一化 host：忽略大小写和 www. 前缀，避免站点自身跳转被误判成外链 */
+        private fun normalizeHost(host: String?): String? =
+            host?.trim()?.lowercase()?.removePrefix("www.")
     }
 
     private lateinit var webView: WebView
@@ -112,7 +116,7 @@ class MainActivity : AppCompatActivity() {
                 val scheme = url.scheme ?: return false
                 // 站内导航留在壳里；http(s) 外链和自定义协议（shortcuts:// 等）交给系统
                 if (scheme == "http" || scheme == "https") {
-                    if (url.host == Uri.parse(SITE_URL).host) return false
+                    if (normalizeHost(url.host) == normalizeHost(Uri.parse(SITE_URL).host)) return false
                     return runCatching {
                         startActivity(Intent(Intent.ACTION_VIEW, url)); true
                     }.getOrDefault(true)
