@@ -370,6 +370,8 @@ class PushService : Service() {
     }
 
     private fun showMessageNotification(title: String, body: String) {
+        // 系统横幅可能被 ROM 拦掉，先尝试自己画一条悬浮横幅
+        runCatching { FloatingBanner.show(this, title, body) }
         val notification = NotificationCompat.Builder(this, CH_MESSAGES)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title)

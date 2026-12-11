@@ -23,6 +23,7 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -35,7 +36,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         val SITE_URL: String = BuildConfig.SITE_URL.trim()
-        const val VERSION = "1.0.1"
+        const val VERSION = "1.0.2"
         /** 来电接听等场景的站内深链（必须以 SITE_URL 开头，否则忽略） */
         const val EXTRA_OPEN_URL = "open_url"
 
@@ -186,6 +187,35 @@ class MainActivity : AppCompatActivity() {
         // 冷启动带深链（如来电接听）直接加载目标；否则加载首页
         webView.loadUrl(consumeOpenUrl(intent) ?: SITE_URL)
         ensurePushService()
+        maybeAskOverlayPermission()
+    }
+
+    /**
+     * 悬浮横幅需要「显示在其他应用上层」。ColorOS/MIUI 的系统横幅常被拦，
+     * 这里首次启动引导一次；拒绝后不再打扰，横幅自动回退为普通通知。
+     */
+    private fun maybeAskOverlayPermission() {
+        if (FloatingBanner.canShow(this)) return
+        val prefs = getSharedPreferences("shell_prefs", MODE_PRIVATE)
+        if (prefs.getBoolean("overlay_prompted", false)) return
+        prefs.edit().putBoolean("overlay_prompted", true).apply()
+        runCatching {
+            AlertDialog.Builder(this)
+                .setTitle("开启消息悬浮横幅")
+                .setMessage("部分手机（如 OPPO/ColorOS）会拦截系统横幅通知。允许「显示在其他应用上层」后，角色消息到达时会在屏幕顶部弹出横幅。")
+                .setPositiveButton("去开启") { _, _ ->
+                    runCatching {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:$packageName"),
+                            ),
+                        )
+                    }
+                }
+                .setNegativeButton("以后再说", null)
+                .show()
+        }
     }
 
     /** singleTask：App 已在运行时（如全屏来电页接听）通过 onNewIntent 送达深链 */
