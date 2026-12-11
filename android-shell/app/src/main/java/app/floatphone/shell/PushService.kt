@@ -55,6 +55,10 @@ class PushService : Service() {
 
     private var socket: WebSocket? = null
     private var stopped = false
+    private var lastError = "未知原因"
+    private val versionName: String by lazy {
+        runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
+    }
     private var msgSeq = 2
     private var notifId = 100
     private var shellSubRegistered = false
@@ -84,7 +88,7 @@ class PushService : Service() {
         while (!stopped) {
             val config = fetchConfig()
             if (config == null) {
-                updateKeepAlive("未登录或站点不可达，稍后重试")
+                updateKeepAlive("连接失败（$lastError），稍后重试")
                 sleepSec(60); continue
             }
             updateKeepAlive("已连接，等待角色消息")
@@ -100,34 +104,51 @@ class PushService : Service() {
     private data class PushConfig(val supabaseUrl: String, val anonKey: String, val userId: String)
 
     /** 借 WebView 的登录 Cookie 调站点接口获取连接参数。 */
-    private fun fetchConfig(): PushConfig? = runCatching {
-        // 自部署模式下站点不需要登录，WebView 里可能一个 cookie 都没有，
-        // 这时仍应继续请求（只是不带 Cookie 头），不能直接判定为未登录。
-        val cookie = CookieManager.getInstance().getCookie(MainActivity.SITE_URL).orEmpty()
+    private fun fetchConfig(): PushConfig? {
+        try {
+            // 自部署模式下站点不需要登录，WebView 里可能一个 cookie 都没有，
+            // 这时仍应继续请求（只是不带 Cookie 头），不能直接判定为未登录。
+            val cookie = CookieManager.getInstance().getCookie(MainActivity.SITE_URL).orEmpty()
 
-        fun getJson(path: String): JSONObject? {
-            val request = Request.Builder()
-                .url("${MainActivity.SITE_URL}$path")
-                .apply { if (cookie.isNotEmpty()) header("Cookie", cookie) }
-                .header("Accept", "application/json")
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return null
-                return JSONObject(response.body?.string() ?: return null)
+            fun getJson(path: String): JSONObject? {
+                val request = Request.Builder()
+                    .url("${MainActivity.SITE_URL}$path")
+                    .apply { if (cookie.isNotEmpty()) header("Cookie", cookie) }
+                    .header("Accept", "application/json")
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        lastError = "$path HTTP ${response.code}"
+                        return null
+                    }
+                    return JSONObject(response.body?.string() ?: return null)
+                }
             }
-        }
 
-        val me = getJson("/api/auth/me") ?: return null
-        val userId = me.optJSONObject("account")?.optString("id").orEmpty()
-        if (userId.isEmpty()) return null
-        val online = getJson("/api/online/config") ?: return null
-        if (!online.optBoolean("configured")) return null
-        val url = online.optString("supabaseUrl")
-        val key = online.optString("anonKey")
-        if (url.isEmpty() || key.isEmpty()) return null
-        registerShellSubscription(cookie, userId)
-        PushConfig(url.trimEnd('/'), key, userId)
-    }.getOrNull()
+            val me = getJson("/api/auth/me") ?: return null
+            val userId = me.optJSONObject("account")?.optString("id").orEmpty()
+            if (userId.isEmpty()) {
+                lastError = "账号接口无账号"
+                return null
+            }
+            val online = getJson("/api/online/config") ?: return null
+            if (!online.optBoolean("configured")) {
+                lastError = "站点未配置推送"
+                return null
+            }
+            val url = online.optString("supabaseUrl")
+            val key = online.optString("anonKey")
+            if (url.isEmpty() || key.isEmpty()) {
+                lastError = "推送参数为空"
+                return null
+            }
+            registerShellSubscription(cookie, userId)
+            return PushConfig(url.trimEnd('/'), key, userId)
+        } catch (e: Exception) {
+            lastError = "${e.javaClass.simpleName}:${e.message ?: ""}".take(60)
+            return null
+        }
+    }
 
     /**
      * 在站点注册一条合成推送订阅（endpoint = shell:<userId>）。
@@ -278,7 +299,7 @@ class PushService : Service() {
     private fun buildKeepAliveNotification(text: String): Notification =
         NotificationCompat.Builder(this, CH_KEEPALIVE)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("小手机")
+            .setContentTitle(if (versionName.isEmpty()) "小手机" else "小手机 v$versionName")
             .setContentText(text)
             .setOngoing(true)
             .setContentIntent(contentIntent())
